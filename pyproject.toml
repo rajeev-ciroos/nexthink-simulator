@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nexthink-simulator"
+version = "0.1.0"
+description = "Fake Nexthink API (token, NQL execute, async NQL export) over one seeded dataset with injectable incident scenarios, for testing nexthink-mcp"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.30",
+    "pydantic>=2.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "mcp>=1.2,<2"]
+
+[project.scripts]
+nexthink-simulator = "nexthink_simulator.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexthink_simulator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
