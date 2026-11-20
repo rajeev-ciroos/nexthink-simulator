@@ -1,8 +1,9 @@
-"""Fake Nexthink API. Paths and payloads here mirror the assumptions in nexthink_mcp/client.py (see its README list).
+"""Fake Nexthink API. Paths and payloads here mirror nexthink_mcp/client.py. Like a real tenant it runs SAVED queries by ID
+and refuses NQL text ("request.queryId: must not be blank").
 
   POST /api/v1/token                    client credentials (HTTP Basic or form body) -> bearer token
-  POST /api/v1/nql/execute              {"query": "<NQL>"} -> {"executedQuery", "rows", "data", "executionDateTime"}
-  POST /api/v1/nql/export               {"query": "<NQL>"} -> {"exportId"}
+  POST /api/v1/nql/execute              {"queryId": "#id", "parameters": {...}} -> {"queryId", "rows", "data", "executionDateTime"}
+  POST /api/v1/nql/export               same body -> {"exportId"}
   GET  /api/v1/nql/status/{exportId}    SUBMITTED -> IN_PROGRESS -> COMPLETED {"resultsFileUrl"} | ERROR
   GET  /api/v1/nql/results/{exportId}   presigned-style download (signature in the query string, no bearer token)
   GET  /_sim/state, /healthz            ground truth for the active scenario / liveness
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ from pydantic import BaseModel
 
 from . import nql
 from .config import Settings
+from .saved_queries import SAVED_QUERIES
 from .dataset import Dataset
 from .model import iso
 from .nql import NqlError
@@ -34,7 +37,7 @@ class SimHttpError(Exception):
 
 
 class NqlRequest(BaseModel):
-    query: str
+    queryId: str | None = None
     parameters: dict | None = None
 
 
@@ -46,11 +49,15 @@ class Export:
     polls: int = 0
 
 
-def create_app(settings: Settings, dataset: Dataset | None = None) -> FastAPI:
+_PARAM_VALUE_BAD = re.compile(r'["\\\x00-\x1f]')
+
+
+def create_app(settings: Settings, dataset: Dataset | None = None, extra_saved_queries: dict[str, str] | None = None) -> FastAPI:
     from datetime import datetime, timezone
 
     anchor = settings.anchor or datetime.now(timezone.utc)
     ds = dataset or Dataset(settings.seed, anchor, settings.scenario)
+    saved = {**SAVED_QUERIES, **(extra_saved_queries or {})}
     tokens: dict[str, float] = {}
     exports: dict[str, Export] = {}
     app = FastAPI(title="nexthink-simulator", docs_url=None, redoc_url=None, openapi_url=None)
@@ -66,7 +73,7 @@ def create_app(settings: Settings, dataset: Dataset | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(request: Request, exc: RequestValidationError):  # noqa: ARG001
-        return JSONResponse({"code": "INVALID_REQUEST", "message": "body must be JSON like {\"query\": \"<NQL>\"}"}, status_code=400)
+        return JSONResponse({"code": "INVALID_REQUEST", "message": "body must be JSON like {\"queryId\": \"#id\"}"}, status_code=400)
 
     def require_bearer(request: Request) -> None:
         header = request.headers.get("authorization", "")
@@ -76,7 +83,20 @@ def create_app(settings: Settings, dataset: Dataset | None = None) -> FastAPI:
             raise SimHttpError(401, "UNAUTHORIZED", "missing, unknown or expired bearer token", {"WWW-Authenticate": "Bearer"})
 
     def run(body: NqlRequest) -> list[dict]:
-        return nql.execute(nql.parse(body.query), ds.tables, ds.anchor)
+        if not (body.queryId or "").strip():
+            raise SimHttpError(400, "INVALID_REQUEST", "request.queryId: must not be blank")
+        text = saved.get(body.queryId.strip())
+        if text is None:
+            raise SimHttpError(404, "QUERY_NOT_FOUND", f"no saved query {body.queryId!r} (or it is not enabled for the API)")
+        params = body.parameters or {}
+        needed = set(re.findall(r"\$([A-Za-z_]\w*)", text))
+        if set(params) != needed:
+            raise SimHttpError(400, "INVALID_PARAMETERS", f"saved query {body.queryId} takes parameters {sorted(needed)}, got {sorted(params)}")
+        for name, value in params.items():
+            if not isinstance(value, (str, int, float)) or isinstance(value, bool) or _PARAM_VALUE_BAD.search(str(value)):
+                raise SimHttpError(400, "INVALID_PARAMETERS", f"parameter {name!r} must be text without quotes, backslashes or control characters")
+            text = text.replace(f"${name}", f'"{value}"' if isinstance(value, str) else str(value))
+        return nql.execute(nql.parse(text), ds.tables, ds.anchor)
 
     @app.post("/api/v1/token")
     async def token(request: Request):
@@ -104,9 +124,9 @@ def create_app(settings: Settings, dataset: Dataset | None = None) -> FastAPI:
         if len(rows) > settings.execute_max_rows:
             raise SimHttpError(
                 400, "RESULT_TOO_LARGE",
-                f"result has {len(rows)} rows, above the synchronous limit of {settings.execute_max_rows}; add '| limit N' or use /api/v1/nql/export",
+                f"result has {len(rows)} rows, above the synchronous limit of {settings.execute_max_rows}; use /api/v1/nql/export",
             )
-        return {"executedQuery": body.query, "rows": len(rows), "data": rows, "executionDateTime": iso(ds.anchor)}
+        return {"queryId": body.queryId, "rows": len(rows), "data": rows, "executionDateTime": iso(ds.anchor)}
 
     @app.post("/api/v1/nql/export")
     async def export(request: Request, body: NqlRequest):
@@ -142,7 +162,7 @@ def create_app(settings: Settings, dataset: Dataset | None = None) -> FastAPI:
         ex = get_export(export_id)
         if ex.rows is None or not secrets.compare_digest(sig, ex.sig):
             raise SimHttpError(403, "FORBIDDEN", "bad or missing signature")
-        return {"executedQuery": None, "rows": len(ex.rows), "data": ex.rows, "executionDateTime": iso(ds.anchor)}
+        return {"rows": len(ex.rows), "data": ex.rows, "executionDateTime": iso(ds.anchor)}
 
     @app.get("/_sim/state")
     async def state():

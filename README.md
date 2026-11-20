@@ -1,7 +1,7 @@
 # nexthink-simulator
 
-A **fake Nexthink API** (FastAPI): a client-credentials token endpoint, a synchronous NQL `execute` endpoint and an async
-NQL `export` flow, all served from **one seeded dataset** with four injectable incident scenarios. Point
+A **fake Nexthink API** (FastAPI): a client-credentials token endpoint, a synchronous `execute` endpoint and an async
+`export` flow that run **saved queries by ID** (like a real tenant, NQL text is refused), all served from **one seeded dataset** with four injectable incident scenarios. Point
 [`nexthink-mcp`](../nexthink-mcp) at it to test the MCP server, and an AI agent such as Ciroos through it, against incidents
 with a **known root cause** and no Nexthink instance.
 
@@ -38,17 +38,21 @@ The credentials have **no defaults**: the simulator will not start without `SIM_
 | Endpoint | Behaviour |
 |---|---|
 | `POST /api/v1/token` | Client credentials via HTTP Basic or form body. `invalid_client` (401), `unsupported_grant_type` (400) |
-| `POST /api/v1/nql/execute` | `{"query": "<NQL>"}` returns `{executedQuery, rows, data, executionDateTime}`. Over the row limit: 400 `RESULT_TOO_LARGE` |
-| `POST /api/v1/nql/export` | Returns `{exportId}` |
+| `POST /api/v1/nql/execute` | `{"queryId": "#id", "parameters": {...}}` returns `{queryId, rows, data, executionDateTime}`. No `queryId`: 400 `request.queryId: must not be blank`; unknown: 404 `QUERY_NOT_FOUND`; over the row limit: 400 `RESULT_TOO_LARGE` |
+| `POST /api/v1/nql/export` | Same body; returns `{exportId}` |
 | `GET /api/v1/nql/status/{id}` | `SUBMITTED`, `IN_PROGRESS`, then `COMPLETED` with a pre-signed `resultsFileUrl`, or `ERROR` |
 | `GET /api/v1/nql/results/{id}?sig=` | The download. No bearer token; wrong signature is 403 |
 | `GET /_sim/state`, `/healthz` | Scenario description and **ground truth**, counts; liveness |
 
 NQL endpoints need `Authorization: Bearer <token>` (401 otherwise, or when the token has expired).
 
+## Saved queries
+
+`src/nexthink_simulator/saved_queries.py` holds the queries the `nexthink-mcp` tools use (`#ciroos_devices`, `#ciroos_crashes`, ...). It is a copy of the definitions in `nexthink-mcp`'s `client.py`; a contract test fails if they drift. `$name` in a definition is replaced by the request parameter of that name: a simulator convention, because how a real tenant declares parameters is unverified.
+
 ## Supported NQL
 
-Only the shapes `nexthink-mcp` issues. Anything else is a 400 with code `NQL_UNSUPPORTED` (or `NQL_SYNTAX`,
+The saved queries are written in this subset: only the shapes `nexthink-mcp` defines. Anything else is a 400 with code `NQL_UNSUPPORTED` (or `NQL_SYNTAX`,
 `NQL_UNKNOWN_FIELD`, `NQL_TYPE`) and a message that includes the supported grammar:
 
 ```

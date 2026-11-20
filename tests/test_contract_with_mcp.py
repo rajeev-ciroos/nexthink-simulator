@@ -26,9 +26,9 @@ async def _instant(_):
     return None
 
 
-def mcp_for(datasets, scenario="healthy_baseline", secret=CLIENT_SECRET, **sim_kw):
+def mcp_for(datasets, scenario="healthy_baseline", secret=CLIENT_SECRET, query_ids=None, **sim_kw):
     app = create_app(make_settings(scenario=scenario, **sim_kw), datasets[scenario])
-    settings = McpSettings(base_url="http://sim", client_id=CLIENT_ID, client_secret=secret)
+    settings = McpSettings(base_url="http://sim", client_id=CLIENT_ID, client_secret=secret, query_ids=query_ids or {})
     client = NexthinkClient(settings, transport=httpx.ASGITransport(app=app), sleep=_instant, poll_interval_s=0)
     return build_server(settings, ctx=AppContext(settings, client))
 
@@ -43,8 +43,17 @@ def call(mcp, name, args=None):
     return asyncio.run(go())
 
 
+def test_the_simulators_saved_queries_are_the_ones_the_mcp_defines():
+    from nexthink_mcp.client import SAVED_QUERIES
+
+    from nexthink_simulator.saved_queries import SAVED_QUERIES as SIM
+
+    assert SIM == {q.default_id: q.nql for q in SAVED_QUERIES.values()}
+
+
 def test_check_connection_and_bad_secret(datasets):
-    assert call(mcp_for(datasets), "check_connection")["status"] == "ok"
+    out = call(mcp_for(datasets), "check_connection")
+    assert out["status"] == "ok" and out["sitesReturned"] == 8
     out = call(mcp_for(datasets, secret="wrong"), "check_connection")
     assert out["status"] == "error" and "invalid_client" in out["error"]
 
@@ -55,8 +64,7 @@ def test_ids_are_consistent_across_tools(datasets):
     d = devices["devices"][0]
     got = call(mcp, "get_device", {"device_id": d["deviceId"]})
     assert got["device"] == d
-    users = call(mcp, "run_nql_query", {"query": f'users | where uid == "{d["userId"]}" | list uid, name, site.name'})
-    assert users["rows"][0]["uid"] == d["userId"]
+    assert got["device"]["siteId"] == d["siteId"] and got["device"]["userId"] == d["userId"]
     ds = datasets["healthy_baseline"]
     assert {x["deviceId"] for x in devices["devices"]} <= {x.uid for x in ds.devices}
 
@@ -65,17 +73,31 @@ def test_limits_and_truncation_through_the_real_stack(datasets):
     mcp = mcp_for(datasets)
     out = call(mcp, "list_devices", {"limit": 200})
     assert out["count"] == 200 and out["truncated"] is True
-    out = call(mcp, "run_nql_query", {"query": "devices | list uid", "max_rows": 500})
-    assert out["rowCount"] == 300 and out["truncated"] is False
+    out = call(mcp, "run_saved_query", {"query_id": "#ciroos_device_counts_by_site", "max_rows": 500})
+    assert out["rowCount"] == 8 and out["truncated"] is False
+    out = call(mcp, "run_saved_query", {"query_id": "#ciroos_device_counts_by_site", "max_rows": 3})
+    assert out["rowCount"] == 3 and out["truncated"] is True
     out = call(mcp, "summarize_experience", {"days": 14, "max_rows": 100})
     assert out["truncated"] is True and out["truncatedSources"] == ["crashes", "boots"]
     out = call(mcp, "summarize_experience", {"days": 14})
     assert out["truncated"] is False and out["totals"]["boots"] == len(datasets["healthy_baseline"].boots)
 
 
-def test_unsupported_nql_is_a_clear_tool_error(datasets):
-    with pytest.raises(ToolError, match="supports only"):
-        call(mcp_for(datasets), "run_nql_query", {"query": "devices | with device_performance.boots | list uid"})
+def test_unknown_saved_query_is_a_clear_tool_error_and_names_the_call(datasets):
+    with pytest.raises(ToolError, match="execute #nope.*no saved query"):
+        call(mcp_for(datasets), "run_saved_query", {"query_id": "#nope"})
+    out = call(mcp_for(datasets, query_ids={"device_counts_by_site": "#renamed"}), "check_connection")
+    assert out["status"] == "error" and "QUERY_NOT_FOUND" in out["error"] and "execute #renamed" in out["error"]
+
+
+def test_device_applications_through_the_parameterised_saved_query(datasets):
+    ds = datasets["healthy_baseline"]
+    mcp = mcp_for(datasets, query_ids={"device_apps": "#ciroos_device_apps"})
+    device_id = call(mcp, "list_devices", {"limit": 1})["devices"][0]["deviceId"]
+    got = call(mcp, "get_device", {"device_id": device_id})
+    apps = got["installedApplications"]
+    assert apps["available"] and apps["count"] == len(ds.installs[device_id])
+    assert call(mcp_for(datasets), "get_device", {"device_id": device_id})["installedApplications"]["available"] is False
 
 
 def test_app_rollout_is_findable(datasets):
