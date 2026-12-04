@@ -2,7 +2,7 @@
 and refuses NQL text ("request.queryId: must not be blank").
 
   POST /api/v1/token                    client credentials (HTTP Basic or form body) -> bearer token
-  POST /api/v1/nql/execute              {"queryId": "#id", "parameters": {...}} -> {"queryId", "rows", "data", "executionDateTime"}
+  POST /api/v2/nql/execute (also /api/v1)  {"queryId": "#id", "parameters": {...}} -> {"queryId", "rows", "data", "executionDateTime"}
   POST /api/v1/nql/export               same body -> {"exportId"}
   GET  /api/v1/nql/status/{exportId}    SUBMITTED -> IN_PROGRESS -> COMPLETED {"resultsFileUrl"} | ERROR
   GET  /api/v1/nql/results/{exportId}   presigned-style download (signature in the query string, no bearer token)
@@ -117,6 +117,7 @@ def create_app(settings: Settings, dataset: Dataset | None = None, extra_saved_q
         tokens[access] = time.monotonic() + settings.token_ttl_seconds
         return {"token_type": "Bearer", "expires_in": settings.token_ttl_seconds, "access_token": access}
 
+    @app.post("/api/v2/nql/execute")  # what nexthink-mcp calls
     @app.post("/api/v1/nql/execute")
     async def execute(request: Request, body: NqlRequest):
         require_bearer(request)
