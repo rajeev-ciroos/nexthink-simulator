@@ -114,3 +114,8 @@ def test_state_exposes_ground_truth_but_no_secrets():
         assert body["scenario"]["groundTruth"]["site"] == "Chicago Office"
         assert CLIENT_SECRET not in c.get("/_sim/state").text
         assert c.get("/healthz").text == "ok"
+
+
+def test_execute_is_also_served_on_v2(client, auth):
+    r = client.post("/api/v2/nql/execute", json={"queryId": Q}, headers=auth)
+    assert r.status_code == 200 and r.json()["rows"] > 0
