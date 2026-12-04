@@ -105,3 +105,7 @@ not as a connectivity metric.
 `tests/test_contract_with_mcp.py` runs the **real nexthink-mcp tools** against this app in-process (no network) and checks
 each scenario's root cause is findable through them. It needs `pip install -e ../nexthink-mcp` (the dev install does not do
 that for you) and is skipped otherwise.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

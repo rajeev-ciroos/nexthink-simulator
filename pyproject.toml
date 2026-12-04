@@ -7,6 +7,7 @@ name = "nexthink-simulator"
 version = "0.1.0"
 description = "Fake Nexthink API (token, NQL execute, async NQL export) over one seeded dataset with injectable incident scenarios, for testing nexthink-mcp"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110",
