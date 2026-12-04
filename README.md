@@ -16,7 +16,8 @@ SCENARIO=site_wifi_degradation SIM_CLIENT_ID=sim-client SIM_CLIENT_SECRET=change
 ```
 
 Then run the MCP server with `NEXTHINK_BASE_URL=http://127.0.0.1:8080`, `NEXTHINK_CLIENT_ID=sim-client`,
-`NEXTHINK_CLIENT_SECRET=change-me`. Or run both with `docker compose up --build` (see `.env.example`; needs both repos
+`NEXTHINK_CLIENT_SECRET=change-me` and `NEXTHINK_QUERY_CATALOG` pointing at nexthink-mcp's `examples/simulator_catalog.json`.
+See the nexthink-mcp README, "Try it with the simulator", for the full walkthrough. Or run both with `docker compose up --build` (see `.env.example`; needs both repos
 side by side; the images were not built in the environment this was written in because no Docker daemon was running).
 
 The credentials have **no defaults**: the simulator will not start without `SIM_CLIENT_ID` and `SIM_CLIENT_SECRET`.
@@ -38,7 +39,7 @@ The credentials have **no defaults**: the simulator will not start without `SIM_
 | Endpoint | Behaviour |
 |---|---|
 | `POST /api/v1/token` | Client credentials via HTTP Basic or form body. `invalid_client` (401), `unsupported_grant_type` (400) |
-| `POST /api/v1/nql/execute` | `{"queryId": "#id", "parameters": {...}}` returns `{queryId, rows, data, executionDateTime}`. No `queryId`: 400 `request.queryId: must not be blank`; unknown: 404 `QUERY_NOT_FOUND`; over the row limit: 400 `RESULT_TOO_LARGE` |
+| `POST /api/v2/nql/execute` (also `/api/v1`) | `{"queryId": "#id", "parameters": {...}}` returns `{queryId, rows, data, executionDateTime}`. No `queryId`: 400 `request.queryId: must not be blank`; unknown: 404 `QUERY_NOT_FOUND`; over the row limit: 400 `RESULT_TOO_LARGE` |
 | `POST /api/v1/nql/export` | Same body; returns `{exportId}` |
 | `GET /api/v1/nql/status/{id}` | `SUBMITTED`, `IN_PROGRESS`, then `COMPLETED` with a pre-signed `resultsFileUrl`, or `ERROR` |
 | `GET /api/v1/nql/results/{id}?sig=` | The download. No bearer token; wrong signature is 403 |
@@ -48,7 +49,15 @@ NQL endpoints need `Authorization: Bearer <token>` (401 otherwise, or when the t
 
 ## Saved queries
 
-`src/nexthink_simulator/saved_queries.py` holds the queries the `nexthink-mcp` tools use (`#ciroos_devices`, `#ciroos_crashes`, ...). It is a copy of the definitions in `nexthink-mcp`'s `client.py`; a contract test fails if they drift. `$name` in a definition is replaced by the request parameter of that name: a simulator convention, because how a real tenant declares parameters is unverified.
+`src/nexthink_simulator/saved_queries.py` holds the queries (`#ciroos_devices`, `#ciroos_crashes`, ...) that
+`nexthink-mcp`'s `examples/simulator_catalog.json` lists. A contract test fails if a query in that catalog is missing here,
+takes different parameters, or returns different fields. `$name` in a definition is replaced by the request parameter of
+that name: a simulator convention, because how a real tenant declares parameters is unverified.
+
+**Limits to know:** `nexthink-mcp`'s `export_saved_query` does not work against the simulator, because the MCP only
+downloads results from an `https` URL, a CSV file, and the simulator serves plain-`http` JSON. Use `run_saved_query`
+(up to 1,000 rows). `#ciroos_boots` returns more than 1,000 rows, so it is only reachable by export and is not in the
+example catalog.
 
 ## Supported NQL
 

@@ -1,5 +1,5 @@
-"""The saved queries this fake tenant has, keyed by ID. A real Nexthink admin creates these once from the definitions in
-nexthink-mcp (scripts/print_saved_queries.py); tests/test_contract_with_mcp.py fails if this copy drifts from them.
+"""The saved queries this fake tenant has, keyed by ID. A real Nexthink admin creates saved queries like these in their tenant;
+nexthink-mcp's examples/simulator_catalog.json lists them, and tests/test_contract_with_mcp.py fails if the two drift.
 
 `$name` in a definition is replaced by the request parameter of that name (a simulator convention: how a real tenant
 declares parameters is unverified).
